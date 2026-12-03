@@ -179,11 +179,11 @@ const headerTabs = document.querySelectorAll('.header-tab');
 const heroFigure = document.getElementById('heroFigure');
 const panels = {
   inventory: document.getElementById('inventoryPanel'),
-  byDate: document.getElementById('byDatePanel'),
   info: document.getElementById('infoPanel')
 };
 
 let activeView = 'hero';
+let inventorySubView = 'all';
 
 function setActiveHeaderTab(navKey){
   activeView = navKey;
@@ -224,61 +224,52 @@ function showPanel(name, onShow){
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
-function navigateTo(view, dateToLoad){
+function navigateTo(view){
   if (view === 'hero'){
     showHero();
   } else if (view === 'inventory'){
-    showPanel('inventory', renderInventory);
-  } else if (view === 'byDate'){
-    showPanel('byDate', () => {
-      if (dateToLoad){
-        loadDateIntoForm(dateToLoad);
-      } else {
-        startFreshByDateForm();
-      }
+    showPanel('inventory', () => {
+      ensureInventorySyncedToByDate();
+      refreshAutocompleteLists();
+      renderInventoryActiveView();
     });
   } else if (view === 'info'){
-    showPanel('info', renderInfoRows);
+    showPanel('info', () => {
+      syncInventoryToInfo();
+      renderInfoRows();
+    });
   }
 }
 
 homeLogoTrigger.addEventListener('click', () => navigateTo('hero'));
 document.getElementById('dashboardNavBtn').addEventListener('click', () => navigateTo('hero'));
 document.getElementById('inventoryNavBtn').addEventListener('click', () => navigateTo('inventory'));
-document.getElementById('byDateNavBtn').addEventListener('click', () => navigateTo('byDate'));
 document.getElementById('infoNavBtn').addEventListener('click', () => navigateTo('info'));
 
 document.getElementById('inventoryPanelClose').addEventListener('click', showHero);
-document.getElementById('byDatePanelClose').addEventListener('click', showHero);
 document.getElementById('infoPanelClose').addEventListener('click', showHero);
 
-document.getElementById('dashAddEntryBtn').addEventListener('click', () => navigateTo('byDate'));
 document.getElementById('dashViewInventoryBtn').addEventListener('click', () => navigateTo('inventory'));
 document.getElementById('dashViewInfoBtn').addEventListener('click', () => navigateTo('info'));
-document.getElementById('inventoryGoByDateBtn').addEventListener('click', () => navigateTo('byDate'));
 
 /* ===== SIMPLE DASHBOARD SUMMARY (100% REAL DATA) ===== */
 const kpiProductsEl = document.getElementById('kpiProducts');
 const kpiUnitsEl = document.getElementById('kpiUnits');
 const kpiValueEl = document.getElementById('kpiValue');
-const dashDatesMetaEl = document.getElementById('dashDatesMeta');
 const dashInventoryMetaEl = document.getElementById('dashInventoryMeta');
 const dashInfoMetaEl = document.getElementById('dashInfoMeta');
 
 function renderDashboard(){
   const inventory = getInventory();
-  const records = getAllRecords();
   const infoRows = getInfoRows();
 
   const totalUnits = inventory.reduce((sum, item) => sum + parseNum(item.qty), 0);
   const totalValue = inventory.reduce((sum, item) => sum + parseNum(item.total), 0);
-  const dateCount = Object.keys(records).length;
 
   kpiProductsEl.textContent = formatComma(inventory.length, 0);
   kpiUnitsEl.textContent = formatComma(totalUnits, 0);
   kpiValueEl.textContent = formatComma(totalValue, 2);
 
-  dashDatesMetaEl.textContent = `${dateCount} saved date${dateCount === 1 ? '' : 's'}`;
   dashInventoryMetaEl.textContent = `${inventory.length} item${inventory.length === 1 ? '' : 's'}`;
   dashInfoMetaEl.textContent = `${infoRows.length} note${infoRows.length === 1 ? '' : 's'}`;
 }
@@ -292,6 +283,78 @@ const inventorySearchInput = document.getElementById('inventorySearchInput');
 const inventorySortSelect = document.getElementById('inventorySortSelect');
 const printInventoryBtn = document.getElementById('printInventoryBtn');
 const saveAsInventoryBtn = document.getElementById('saveAsInventoryBtn');
+
+const inventoryAllView = document.getElementById('inventoryAllView');
+const inventoryAddBar = document.getElementById('inventoryAddBar');
+const byDateGroupsWrap = document.getElementById('byDateGroupsWrap');
+const invViewAllBtn = document.getElementById('invViewAllBtn');
+const invViewByDateBtn = document.getElementById('invViewByDateBtn');
+
+const invAddQty = document.getElementById('invAddQty');
+const invAddQtyMinus = document.getElementById('invAddQtyMinus');
+const invAddQtyPlus = document.getElementById('invAddQtyPlus');
+const invAddName = document.getElementById('invAddName');
+const invAddCode = document.getElementById('invAddCode');
+const invAddCost = document.getElementById('invAddCost');
+const invAddTotal = document.getElementById('invAddTotal');
+const invAddItemBtn = document.getElementById('invAddItemBtn');
+
+function makeItemKey(name, code){
+  return `${String(name || '').trim().toLowerCase()}||${String(code || '').trim().toLowerCase()}`;
+}
+
+function syncInventoryToInfo(){
+  const inventory = getInventory();
+  const existingInfo = getInfoRows();
+
+  const existingByKey = new Map();
+  const manualRows = [];
+
+  existingInfo.forEach(row => {
+    if (row && row.itemKey){
+      if (!existingByKey.has(row.itemKey)){
+        existingByKey.set(row.itemKey, row);
+      }
+    } else if (row && (String(row.text || '').trim() || row.pic)){
+      manualRows.push({
+        text: String(row.text || ''),
+        pic: String(row.pic || '')
+      });
+    }
+  });
+
+  const syncedRows = [];
+  const seenKeys = new Set();
+
+  inventory.forEach(item => {
+    const name = String(item.name || '').trim();
+    const code = String(item.code || '').trim();
+    const key = makeItemKey(name, code);
+    if ((!name && !code) || seenKeys.has(key)) return;
+    seenKeys.add(key);
+
+    const prev = existingByKey.get(key);
+    syncedRows.push({
+      itemKey: key,
+      name,
+      code,
+      qty: parseNum(item.qty),
+      cost: parseNum(item.cost),
+      total: parseNum(item.total),
+      text: prev ? String(prev.text || '') : '',
+      pic: prev ? String(prev.pic || '') : ''
+    });
+  });
+
+  const nextInfoRows = [...syncedRows, ...manualRows];
+  saveInfoRowsToStorage(nextInfoRows);
+
+  if (activeView === 'info'){
+    renderInfoRows();
+  } else if (activeView === 'hero'){
+    renderDashboard();
+  }
+}
 
 function findInventoryItem(inventory, name, code){
   const n = name.trim().toLowerCase();
@@ -381,7 +444,7 @@ function renderInventory(){
     td.colSpan = 7;
     td.className = 'empty-state-cell';
     td.textContent = inventory.length === 0
-      ? 'No inventory items yet. Add entries in "By Date" or import a JSON backup from the menu.'
+      ? 'No inventory items yet. Add items above, in "By Date", or import a JSON backup.'
       : 'No items match your search.';
     tr.appendChild(td);
     inventoryTbody.appendChild(tr);
@@ -404,8 +467,36 @@ function renderInventory(){
     tdNo.textContent = String(displayIndex + 1);
 
     const tdQty = document.createElement('td');
-    tdQty.className = 'cell-text qty-col';
-    tdQty.textContent = formatComma(qty, 0);
+    tdQty.className = 'qty-col';
+
+    const stepper = document.createElement('div');
+    stepper.className = 'qty-stepper';
+
+    const minusBtn = document.createElement('button');
+    minusBtn.type = 'button';
+    minusBtn.className = 'qty-step-btn';
+    minusBtn.dataset.step = '-1';
+    minusBtn.title = 'Decrease quantity';
+    minusBtn.setAttribute('aria-label', `Decrease quantity for ${item.name || 'item'}`);
+    minusBtn.textContent = '−';
+
+    const qtyInput = document.createElement('input');
+    qtyInput.type = 'text';
+    qtyInput.inputMode = 'decimal';
+    qtyInput.className = 'qty-step-input';
+    qtyInput.setAttribute('aria-label', `Quantity for ${item.name || 'item'}`);
+    qtyInput.value = formatComma(qty, 0);
+
+    const plusBtn = document.createElement('button');
+    plusBtn.type = 'button';
+    plusBtn.className = 'qty-step-btn';
+    plusBtn.dataset.step = '1';
+    plusBtn.title = 'Increase quantity';
+    plusBtn.setAttribute('aria-label', `Increase quantity for ${item.name || 'item'}`);
+    plusBtn.textContent = '+';
+
+    stepper.append(minusBtn, qtyInput, plusBtn);
+    tdQty.appendChild(stepper);
 
     const tdName = document.createElement('td');
     tdName.className = 'cell-text';
@@ -416,8 +507,16 @@ function renderInventory(){
     tdCode.textContent = item.code || '';
 
     const tdCost = document.createElement('td');
-    tdCost.className = 'cell-text cost-col';
-    tdCost.textContent = formatComma(cost, 2);
+    tdCost.className = 'cost-col';
+    const costInput = document.createElement('input');
+    costInput.type = 'text';
+    costInput.inputMode = 'decimal';
+    costInput.className = 'cost-edit-input';
+    costInput.placeholder = '0.00';
+    costInput.title = 'Click to edit unit cost';
+    costInput.setAttribute('aria-label', `Unit cost for ${item.name || 'item'}`);
+    costInput.value = formatComma(cost, 2);
+    tdCost.appendChild(costInput);
 
     const tdTotal = document.createElement('td');
     tdTotal.className = 'cell-text total-col';
@@ -440,10 +539,227 @@ function renderInventory(){
   inventoryUnitsSummary.textContent = `${formatComma(totalUnits, 0)} total units`;
 }
 
-inventorySearchInput.addEventListener('input', renderInventory);
+function updateInventoryFooterTotals(inventory){
+  let grand = 0;
+  let totalUnits = 0;
+  inventory.forEach(item => {
+    grand += parseNum(item.total);
+    totalUnits += parseNum(item.qty);
+  });
+  inventoryGrandTotal.textContent = formatComma(grand, 2);
+  inventoryUnitsSummary.textContent = `${formatComma(totalUnits, 0)} total units`;
+}
+
+function applyInventoryQtyChange(tr, index, rawNextQty){
+  const inventory = getInventory();
+  const item = inventory[index];
+  if (!item) return;
+
+  const oldQty = parseNum(item.qty);
+  const nextQty = Math.max(0, rawNextQty);
+  const delta = nextQty - oldQty;
+  const cost = parseNum(item.cost);
+  item.qty = nextQty;
+  item.total = nextQty * cost;
+
+  if (!saveInventory(inventory)) return;
+  recordItemDeltaByDate(item.name, item.code, delta, cost);
+  syncInventoryToInfo();
+
+  const qtyInput = tr.querySelector('.qty-step-input');
+  if (qtyInput) qtyInput.value = formatComma(nextQty, 0);
+  const totalCell = tr.querySelector('.total-col');
+  if (totalCell) totalCell.textContent = formatComma(item.total, 2);
+  updateInventoryFooterTotals(inventory);
+}
+
+function applyInventoryCostChange(tr, index, rawNextCost, shouldFormat){
+  const inventory = getInventory();
+  const item = inventory[index];
+  if (!item) return;
+
+  const nextCost = Math.max(0, rawNextCost);
+  const qty = parseNum(item.qty);
+  item.cost = nextCost;
+  item.total = qty * nextCost;
+
+  if (!saveInventory(inventory)) return;
+  updateItemCostInByDate(item.name, item.code, nextCost);
+  syncInventoryToInfo();
+
+  if (shouldFormat){
+    const costInput = tr.querySelector('.cost-edit-input');
+    if (costInput) costInput.value = formatComma(nextCost, 2);
+  }
+  const totalCell = tr.querySelector('.total-col');
+  if (totalCell) totalCell.textContent = formatComma(item.total, 2);
+  updateInventoryFooterTotals(inventory);
+}
+
+function updateInvAddTotal(){
+  const qty = Math.max(0, parseNum(invAddQty.value));
+  const cost = Math.max(0, parseNum(invAddCost.value));
+  invAddTotal.textContent = formatComma(qty * cost, 2);
+}
+
+function tryAutofillInvAdd(changedField){
+  const inventory = getInventory();
+  if (!inventory.length) return;
+
+  if (changedField === 'name'){
+    const val = invAddName.value.trim().toLowerCase();
+    if (!val) return;
+    const match = inventory.find(i => String(i.name || '').trim().toLowerCase() === val);
+    if (match){
+      if (!invAddCode.value.trim() && match.code) invAddCode.value = match.code;
+      if (!invAddCost.value.trim() && parseNum(match.cost) > 0){
+        invAddCost.value = formatComma(parseNum(match.cost), 2);
+        updateInvAddTotal();
+      }
+    }
+  } else if (changedField === 'code'){
+    const val = invAddCode.value.trim().toLowerCase();
+    if (!val) return;
+    const match = inventory.find(i => String(i.code || '').trim().toLowerCase() === val);
+    if (match){
+      if (!invAddName.value.trim() && match.name) invAddName.value = match.name;
+      if (!invAddCost.value.trim() && parseNum(match.cost) > 0){
+        invAddCost.value = formatComma(parseNum(match.cost), 2);
+        updateInvAddTotal();
+      }
+    }
+  }
+}
+
+async function addItemFromInventoryBar(){
+  const name = invAddName.value.trim();
+  const code = invAddCode.value.trim();
+  const qty = Math.max(0, parseNum(invAddQty.value));
+
+  if (!name && !code){
+    await showAlert('Please enter an Item Name or Name Code before adding.');
+    invAddName.focus();
+    return;
+  }
+
+  const inventory = getInventory().map(item => ({ ...item }));
+  const existing = findInventoryItem(inventory, name, code);
+  const rawCost = invAddCost.value.trim();
+  const cost = rawCost === '' && existing
+    ? parseNum(existing.cost)
+    : Math.max(0, parseNum(rawCost));
+
+  mergeIntoInventoryList(inventory, [{ quantity: qty, name, code, cost }]);
+  if (!saveInventory(inventory)) return;
+
+  recordItemDeltaByDate(name, code, qty, cost);
+  syncInventoryToInfo();
+  refreshAutocompleteLists();
+  renderInventoryActiveView();
+
+  const label = name || code;
+  showToast(
+    existing
+      ? `Updated "${label}" (+${formatComma(qty, 0)} qty) & synced to Info.`
+      : `Added "${label}" to Inventory & synced to Info!`,
+    'success'
+  );
+
+  invAddQty.value = '1';
+  invAddName.value = '';
+  invAddCode.value = '';
+  invAddCost.value = '';
+  updateInvAddTotal();
+  invAddName.focus();
+}
+
+invAddQtyMinus.addEventListener('click', () => {
+  const next = Math.max(0, parseNum(invAddQty.value) - 1);
+  invAddQty.value = formatComma(next, 0);
+  updateInvAddTotal();
+});
+
+invAddQtyPlus.addEventListener('click', () => {
+  const next = Math.max(0, parseNum(invAddQty.value) + 1);
+  invAddQty.value = formatComma(next, 0);
+  updateInvAddTotal();
+});
+
+invAddQty.addEventListener('input', updateInvAddTotal);
+invAddCost.addEventListener('input', updateInvAddTotal);
+invAddName.addEventListener('input', () => tryAutofillInvAdd('name'));
+invAddCode.addEventListener('input', () => tryAutofillInvAdd('code'));
+
+invAddQty.addEventListener('focusout', () => {
+  const val = Math.max(0, parseNum(invAddQty.value));
+  invAddQty.value = formatComma(val, 0);
+  updateInvAddTotal();
+});
+
+invAddCost.addEventListener('focusout', () => {
+  if (invAddCost.value.trim() !== ''){
+    invAddCost.value = formatComma(Math.max(0, parseNum(invAddCost.value)), 2);
+  }
+  updateInvAddTotal();
+});
+
+[invAddQty, invAddName, invAddCode, invAddCost].forEach(inp => {
+  inp.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter'){
+      e.preventDefault();
+      addItemFromInventoryBar();
+    }
+  });
+});
+
+invAddItemBtn.addEventListener('click', addItemFromInventoryBar);
+
+function renderInventoryActiveView(){
+  if (inventorySubView === 'byDate'){
+    renderByDateGroups();
+  } else {
+    renderInventory();
+  }
+}
+
+function setInventorySubView(mode){
+  inventorySubView = mode === 'byDate' ? 'byDate' : 'all';
+  const isByDate = inventorySubView === 'byDate';
+
+  invViewAllBtn.classList.toggle('active', !isByDate);
+  invViewAllBtn.setAttribute('aria-selected', String(!isByDate));
+  invViewByDateBtn.classList.toggle('active', isByDate);
+  invViewByDateBtn.setAttribute('aria-selected', String(isByDate));
+
+  inventoryAllView.hidden = isByDate;
+  inventoryAddBar.hidden = isByDate;
+  byDateGroupsWrap.hidden = !isByDate;
+  inventorySortSelect.hidden = isByDate;
+
+  renderInventoryActiveView();
+}
+
+invViewAllBtn.addEventListener('click', () => setInventorySubView('all'));
+invViewByDateBtn.addEventListener('click', () => setInventorySubView('byDate'));
+
+inventorySearchInput.addEventListener('input', renderInventoryActiveView);
 inventorySortSelect.addEventListener('change', renderInventory);
 
 inventoryTbody.addEventListener('click', async (e) => {
+  const stepBtn = e.target.closest('.qty-step-btn');
+  if (stepBtn){
+    const tr = stepBtn.closest('tr');
+    const index = Number(tr.dataset.inventoryIndex);
+    const inventory = getInventory();
+    const item = inventory[index];
+    if (!item) return;
+
+    const delta = Number(stepBtn.dataset.step) || 0;
+    const nextQty = Math.max(0, parseNum(item.qty) + delta);
+    applyInventoryQtyChange(tr, index, nextQty);
+    return;
+  }
+
   if (!e.target.classList.contains('row-remove')) return;
 
   const tr = e.target.closest('tr');
@@ -453,13 +769,54 @@ inventoryTbody.addEventListener('click', async (e) => {
   if (!targetItem) return;
 
   const label = targetItem.name || targetItem.code || 'this item';
-  const confirmed = await showConfirm(`Remove "${label}" from Inventory? This cannot be undone.`);
+  const confirmed = await showConfirm(`Remove "${label}" from Inventory? This will also remove its synced entry from Info.`);
   if (!confirmed) return;
 
   inventory.splice(index, 1);
   if (!saveInventory(inventory)) return;
+  removeItemFromByDate(targetItem.name, targetItem.code);
+  syncInventoryToInfo();
+  refreshAutocompleteLists();
   renderInventory();
-  showToast('Item removed from Inventory.', 'success');
+  showToast('Item removed from Inventory, By Date & Info.', 'success');
+});
+
+inventoryTbody.addEventListener('focusin', (e) => {
+  if (e.target.classList.contains('qty-step-input') || e.target.classList.contains('cost-edit-input')){
+    e.target.select();
+  }
+});
+
+inventoryTbody.addEventListener('input', (e) => {
+  if (!e.target.classList.contains('cost-edit-input')) return;
+  const tr = e.target.closest('tr');
+  const index = Number(tr.dataset.inventoryIndex);
+  const nextCost = Math.max(0, parseNum(e.target.value));
+  applyInventoryCostChange(tr, index, nextCost, false);
+});
+
+inventoryTbody.addEventListener('change', (e) => {
+  const tr = e.target.closest('tr');
+  if (!tr) return;
+  const index = Number(tr.dataset.inventoryIndex);
+
+  if (e.target.classList.contains('qty-step-input')){
+    const nextQty = Math.max(0, parseNum(e.target.value));
+    applyInventoryQtyChange(tr, index, nextQty);
+    return;
+  }
+
+  if (e.target.classList.contains('cost-edit-input')){
+    const nextCost = Math.max(0, parseNum(e.target.value));
+    applyInventoryCostChange(tr, index, nextCost, true);
+  }
+});
+
+inventoryTbody.addEventListener('keydown', (e) => {
+  if ((e.target.classList.contains('qty-step-input') || e.target.classList.contains('cost-edit-input')) && e.key === 'Enter'){
+    e.preventDefault();
+    e.target.blur();
+  }
 });
 
 printInventoryBtn.addEventListener('click', async () => {
@@ -560,17 +917,59 @@ saveAsInventoryBtn.addEventListener('click', async () => {
   if (saved) showToast('Excel file saved!', 'success');
 });
 
-/* ===== INFO PANEL (Description + Picture + Search + Lightbox) ===== */
+/* ===== INFO PANEL (Auto-Synced + Description + Picture + Search + Lightbox) ===== */
 const infoTbody = document.getElementById('infoTbody');
 const addInfoRowBtn = document.getElementById('addInfoRowBtn');
 const saveInfoBtn = document.getElementById('saveInfoBtn');
 const infoSaveStatus = document.getElementById('infoSaveStatus');
 const infoSearchInput = document.getElementById('infoSearchInput');
+const infoSortSelect = document.getElementById('infoSortSelect');
 const infoCountBadge = document.getElementById('infoCountBadge');
 
+let infoAutoSaveTimer = null;
+
 function updateInfoCountBadge(){
-  const total = infoTbody.querySelectorAll('tr').length;
+  const total = infoTbody.querySelectorAll('tr[data-info-row="1"]').length;
   infoCountBadge.textContent = `${total} entr${total === 1 ? 'y' : 'ies'}`;
+}
+
+function renumberInfoRows(){
+  let num = 1;
+  infoTbody.querySelectorAll('tr[data-info-row="1"]').forEach(tr => {
+    const noCell = tr.querySelector('.info-row-no');
+    if (noCell) noCell.textContent = String(num++);
+  });
+}
+
+function getOrderedInfoRows(rows, sortMode){
+  const synced = [];
+  const manual = [];
+
+  rows.forEach(r => {
+    if (r && r.itemKey){
+      synced.push(r);
+    } else if (r){
+      manual.push(r);
+    }
+  });
+
+  if (sortMode === 'name-asc'){
+    synced.sort((a, b) =>
+      String(a.name || a.code || '').localeCompare(
+        String(b.name || b.code || ''),
+        undefined,
+        { numeric: true, sensitivity: 'base' }
+      )
+    );
+    return [...synced, ...manual];
+  }
+
+  if (sortMode === 'qty-desc'){
+    synced.sort((a, b) => parseNum(b.qty) - parseNum(a.qty));
+    return [...synced, ...manual];
+  }
+
+  return rows;
 }
 
 function resizeImageToDataURL(file, maxSize){
@@ -608,14 +1007,72 @@ function resizeImageToDataURL(file, maxSize){
 function createInfoRow(data){
   data = data || { text: '', pic: '' };
   const hasPic = Boolean(data.pic);
+  const isSynced = Boolean(data.itemKey);
 
   const tr = document.createElement('tr');
+  tr.dataset.infoRow = '1';
+  if (isSynced){
+    tr.dataset.itemKey = data.itemKey;
+    tr.dataset.name = data.name || '';
+    tr.dataset.code = data.code || '';
+    tr.dataset.qty = String(parseNum(data.qty));
+    tr.dataset.cost = String(parseNum(data.cost));
+    tr.dataset.total = String(parseNum(data.total));
+  }
+
+  const tdNo = document.createElement('td');
+  tdNo.className = 'info-row-no';
 
   const tdText = document.createElement('td');
   tdText.className = 'info-text-cell';
+
+  if (isSynced){
+    const header = document.createElement('div');
+    header.className = 'info-item-header';
+
+    const titleGroup = document.createElement('div');
+    titleGroup.className = 'info-item-title-group';
+
+    const nameEl = document.createElement('span');
+    nameEl.className = 'info-item-name';
+    nameEl.textContent = data.name || data.code || 'Unnamed Item';
+    titleGroup.appendChild(nameEl);
+
+    if (data.code){
+      const codePill = document.createElement('span');
+      codePill.className = 'info-code-pill';
+      codePill.textContent = data.code;
+      titleGroup.appendChild(codePill);
+    }
+
+    const metrics = document.createElement('div');
+    metrics.className = 'info-item-metrics';
+
+    const qtyNum = parseNum(data.qty);
+    const stockPill = document.createElement('span');
+    stockPill.className = `info-stock-pill ${qtyNum > 0 ? 'in-stock' : 'out-of-stock'}`;
+    stockPill.textContent = `Qty: ${formatComma(qtyNum, 0)}`;
+    metrics.appendChild(stockPill);
+
+    const costPill = document.createElement('span');
+    costPill.className = 'info-metric-pill';
+    costPill.textContent = `Cost: ${formatComma(parseNum(data.cost), 2)}`;
+    metrics.appendChild(costPill);
+
+    const totalPill = document.createElement('span');
+    totalPill.className = 'info-metric-pill';
+    totalPill.textContent = `Total: ${formatComma(parseNum(data.total), 2)}`;
+    metrics.appendChild(totalPill);
+
+    header.append(titleGroup, metrics);
+    tdText.appendChild(header);
+  }
+
   const textarea = document.createElement('textarea');
   textarea.className = 'info-text';
-  textarea.placeholder = 'Enter item description, part number, or notes...';
+  textarea.placeholder = isSynced
+    ? 'Add item description, specifications, or notes...'
+    : 'Enter item description, part number, or notes...';
   textarea.value = data.text || '';
   tdText.appendChild(textarea);
 
@@ -679,39 +1136,96 @@ function createInfoRow(data){
   btnRemove.textContent = '×';
   tdRemove.appendChild(btnRemove);
 
-  tr.append(tdText, tdPic, tdRemove);
+  tr.append(tdNo, tdText, tdPic, tdRemove);
   infoTbody.appendChild(tr);
+  renumberInfoRows();
   updateInfoCountBadge();
   return tr;
 }
 
+function collectInfoRowsFromDOM(){
+  const rows = [];
+  infoTbody.querySelectorAll('tr[data-info-row="1"]').forEach(tr => {
+    const text = tr.querySelector('.info-text').value;
+    const img = tr.querySelector('.info-pic-preview');
+    const pic = img.style.display !== 'none' ? img.src : '';
+
+    if (tr.dataset.itemKey){
+      rows.push({
+        itemKey: tr.dataset.itemKey,
+        name: tr.dataset.name || '',
+        code: tr.dataset.code || '',
+        qty: parseNum(tr.dataset.qty),
+        cost: parseNum(tr.dataset.cost),
+        total: parseNum(tr.dataset.total),
+        text,
+        pic
+      });
+    } else if (text.trim() || pic){
+      rows.push({ text, pic });
+    }
+  });
+  return rows;
+}
+
+function persistInfoFromDOM(statusLabel){
+  const rows = collectInfoRowsFromDOM();
+  if (!saveInfoRowsToStorage(rows)) return false;
+  if (statusLabel){
+    infoSaveStatus.textContent = statusLabel;
+    infoSaveStatus.classList.add('show');
+    setTimeout(() => infoSaveStatus.classList.remove('show'), 1800);
+  }
+  return true;
+}
+
+function scheduleInfoAutoSave(){
+  clearTimeout(infoAutoSaveTimer);
+  infoAutoSaveTimer = setTimeout(() => {
+    persistInfoFromDOM('Auto-saved');
+  }, 350);
+}
+
 function applyInfoFilter(){
   const q = infoSearchInput.value.trim().toLowerCase();
-  infoTbody.querySelectorAll('tr').forEach(tr => {
+  infoTbody.querySelectorAll('tr[data-info-row="1"]').forEach(tr => {
     const text = tr.querySelector('.info-text').value.toLowerCase();
-    tr.style.display = !q || text.includes(q) ? '' : 'none';
+    const name = (tr.dataset.name || '').toLowerCase();
+    const code = (tr.dataset.code || '').toLowerCase();
+    const matches = !q || text.includes(q) || name.includes(q) || code.includes(q);
+    tr.style.display = matches ? '' : 'none';
   });
 }
 
 function renderInfoRows(){
   infoTbody.innerHTML = '';
-  infoSearchInput.value = '';
-  const rows = getInfoRows();
+  const rows = getOrderedInfoRows(getInfoRows(), infoSortSelect ? infoSortSelect.value : 'name-asc');
   if (rows.length){
     rows.forEach(r => createInfoRow(r));
   } else {
     createInfoRow();
   }
+  applyInfoFilter();
+  renumberInfoRows();
   updateInfoCountBadge();
 }
 
 infoSearchInput.addEventListener('input', applyInfoFilter);
+if (infoSortSelect){
+  infoSortSelect.addEventListener('change', renderInfoRows);
+}
 
 addInfoRowBtn.addEventListener('click', () => {
   infoSearchInput.value = '';
   applyInfoFilter();
   const tr = createInfoRow();
   tr.querySelector('.info-text').focus();
+});
+
+infoTbody.addEventListener('input', (e) => {
+  if (e.target.classList.contains('info-text')){
+    scheduleInfoAutoSave();
+  }
 });
 
 infoTbody.addEventListener('change', async (e) => {
@@ -729,6 +1243,7 @@ infoTbody.addEventListener('change', async (e) => {
     img.style.display = 'block';
     placeholder.style.display = 'none';
     actions.style.display = 'flex';
+    persistInfoFromDOM('Auto-saved');
   } catch (err){
     await showAlert('Could not load the selected image.');
   }
@@ -740,7 +1255,7 @@ infoTbody.addEventListener('click', async (e) => {
 
   if (e.target.classList.contains('info-pic-zoom')){
     const img = tr.querySelector('.info-pic-preview');
-    const caption = tr.querySelector('.info-text').value.trim();
+    const caption = tr.dataset.name || tr.querySelector('.info-text').value.trim();
     if (img && img.src && img.style.display !== 'none'){
       openLightbox(img.src, caption || 'Equipment Photo');
     }
@@ -757,67 +1272,43 @@ infoTbody.addEventListener('click', async (e) => {
     placeholder.style.display = 'flex';
     actions.style.display = 'none';
     fileInput.value = '';
+    persistInfoFromDOM('Auto-saved');
     return;
   }
 
   if (e.target.classList.contains('row-remove')){
-    const hasContent = tr.querySelector('.info-text').value.trim() !== '' ||
+    const isSynced = Boolean(tr.dataset.itemKey);
+    const hasContent = isSynced ||
+      tr.querySelector('.info-text').value.trim() !== '' ||
       tr.querySelector('.info-pic-preview').style.display !== 'none';
 
     if (hasContent){
-      const confirmed = await showConfirm('Remove this Info row? Click Save Info afterwards to apply.');
+      const label = tr.dataset.name || 'this Info row';
+      const msg = isSynced
+        ? `Remove "${label}" from Info? (It will re-sync automatically if updated in Inventory.)`
+        : 'Remove this Info row?';
+      const confirmed = await showConfirm(msg);
       if (!confirmed) return;
     }
 
     tr.remove();
+    persistInfoFromDOM('Auto-saved');
     if (infoTbody.children.length === 0){
       createInfoRow();
     }
+    renumberInfoRows();
     updateInfoCountBadge();
   }
 });
 
 saveInfoBtn.addEventListener('click', async () => {
-  const confirmed = await showConfirm('Save these Info entries?');
-  if (!confirmed) return;
-
-  const rows = [];
-  infoTbody.querySelectorAll('tr').forEach(tr => {
-    const text = tr.querySelector('.info-text').value;
-    const img = tr.querySelector('.info-pic-preview');
-    const pic = img.style.display !== 'none' ? img.src : '';
-    if (text.trim() || pic){
-      rows.push({ text, pic });
-    }
-  });
-
-  if (!saveInfoRowsToStorage(rows)) return;
-
-  infoSaveStatus.textContent = 'Saved!';
-  infoSaveStatus.classList.add('show');
-  setTimeout(() => infoSaveStatus.classList.remove('show'), 1800);
+  if (!persistInfoFromDOM('Saved!')) return;
   showToast('Info entries saved!', 'success');
 });
 
-/* ===== BY DATE PANEL ===== */
-const byDateInput = document.getElementById('byDateInput');
-const byDateTodayBtn = document.getElementById('byDateTodayBtn');
-const byDateModeBadge = document.getElementById('byDateModeBadge');
-const deleteDateBtn = document.getElementById('deleteDateBtn');
-const byDateTbody = document.getElementById('byDateTbody');
-const addRowBtn = document.getElementById('addRowBtn');
-const clearByDateBtn = document.getElementById('clearByDateBtn');
-const saveByDateBtn = document.getElementById('saveByDateBtn');
-const saveStatus = document.getElementById('saveStatus');
-const grandTotalEl = document.getElementById('grandTotal');
-const dateSearchInput = document.getElementById('dateSearchInput');
-const dateSearchResults = document.getElementById('dateSearchResults');
-const dateSearchWrap = document.querySelector('.date-search-wrap');
-const recentDateChips = document.getElementById('recentDateChips');
+/* ===== ORGANIZED BY-DATE VIEW (inside Inventory tab) ===== */
 const itemNameSuggestions = document.getElementById('itemNameSuggestions');
 const itemCodeSuggestions = document.getElementById('itemCodeSuggestions');
-
-let loadedRowsForCurrentDate = [];
 
 function refreshAutocompleteLists(){
   const inventory = getInventory();
@@ -847,405 +1338,277 @@ function refreshAutocompleteLists(){
   });
 }
 
-function renderRecentDateChips(){
+function recordItemDeltaByDate(name, code, qtyDelta, cost, dateOverride){
+  const cleanName = String(name || '').trim();
+  const cleanCode = String(code || '').trim();
+  if (!cleanName && !cleanCode) return;
+
+  const date = dateOverride || getLocalDateString();
   const records = getAllRecords();
-  const dates = Object.keys(records).sort().reverse().slice(0, 6);
-  const current = byDateInput.value;
+  const rows = Array.isArray(records[date]) ? records[date].map(r => ({ ...r })) : [];
+  const targetKey = makeItemKey(cleanName, cleanCode);
 
-  recentDateChips.innerHTML = '';
-  if (dates.length === 0) return;
-
-  const lbl = document.createElement('span');
-  lbl.className = 'recent-chips-label';
-  lbl.textContent = 'Recent:';
-  recentDateChips.appendChild(lbl);
-
-  dates.forEach(d => {
-    const chip = document.createElement('button');
-    chip.type = 'button';
-    chip.className = `date-chip${d === current ? ' active' : ''}`;
-    chip.textContent = d;
-    chip.addEventListener('click', () => loadDateIntoForm(d));
-    recentDateChips.appendChild(chip);
-  });
-}
-
-function updateByDateStatusUI(date){
-  const records = getAllRecords();
-  const saved = records[date];
-  if (Array.isArray(saved) && saved.length){
-    byDateModeBadge.textContent = `Saved Record · ${saved.length} row${saved.length === 1 ? '' : 's'}`;
-    byDateModeBadge.className = 'status-pill status-pill-saved';
-    deleteDateBtn.hidden = false;
-  } else {
-    byDateModeBadge.textContent = 'New Entry';
-    byDateModeBadge.className = 'status-pill status-pill-new';
-    deleteDateBtn.hidden = true;
-  }
-  renderRecentDateChips();
-}
-
-function createRow(data){
-  data = data || { quantity:'', name:'', code:'', cost:'' };
-  const tr = document.createElement('tr');
-
-  const tdNo = document.createElement('td');
-  tdNo.className = 'row-no';
-
-  const tdQty = document.createElement('td');
-  const inpQty = document.createElement('input');
-  inpQty.type = 'text';
-  inpQty.inputMode = 'decimal';
-  inpQty.className = 'qty';
-  inpQty.placeholder = '0';
-  inpQty.setAttribute('aria-label', 'Quantity');
-  inpQty.value = data.quantity !== '' && data.quantity !== undefined ? formatComma(parseNum(data.quantity), 0) : '';
-  tdQty.appendChild(inpQty);
-
-  const tdName = document.createElement('td');
-  const inpName = document.createElement('input');
-  inpName.type = 'text';
-  inpName.className = 'name';
-  inpName.placeholder = 'Item name';
-  inpName.setAttribute('list', 'itemNameSuggestions');
-  inpName.setAttribute('aria-label', 'Item name');
-  inpName.value = data.name || '';
-  tdName.appendChild(inpName);
-
-  const tdCode = document.createElement('td');
-  const inpCode = document.createElement('input');
-  inpCode.type = 'text';
-  inpCode.className = 'code';
-  inpCode.placeholder = 'Code';
-  inpCode.setAttribute('list', 'itemCodeSuggestions');
-  inpCode.setAttribute('aria-label', 'Name code');
-  inpCode.value = data.code || '';
-  tdCode.appendChild(inpCode);
-
-  const tdCost = document.createElement('td');
-  const inpCost = document.createElement('input');
-  inpCost.type = 'text';
-  inpCost.inputMode = 'decimal';
-  inpCost.className = 'cost';
-  inpCost.placeholder = '0.00';
-  inpCost.setAttribute('aria-label', 'Unit cost');
-  inpCost.value = data.cost !== '' && data.cost !== undefined ? formatComma(parseNum(data.cost), 2) : '';
-  tdCost.appendChild(inpCost);
-
-  const tdTotal = document.createElement('td');
-  const inpTotal = document.createElement('input');
-  inpTotal.type = 'text';
-  inpTotal.className = 'total';
-  inpTotal.value = '0.00';
-  inpTotal.readOnly = true;
-  inpTotal.setAttribute('aria-label', 'Row total');
-  tdTotal.appendChild(inpTotal);
-
-  const tdRemove = document.createElement('td');
-  const btnRemove = document.createElement('button');
-  btnRemove.type = 'button';
-  btnRemove.className = 'row-remove';
-  btnRemove.title = 'Remove row';
-  btnRemove.setAttribute('aria-label', 'Remove row');
-  btnRemove.textContent = '×';
-  tdRemove.appendChild(btnRemove);
-
-  tr.append(tdNo, tdQty, tdName, tdCode, tdCost, tdTotal, tdRemove);
-  byDateTbody.appendChild(tr);
-  updateRowTotal(tr);
-  renumberByDateRows();
-  return tr;
-}
-
-function renumberByDateRows(){
-  byDateTbody.querySelectorAll('tr').forEach((tr, i) => {
-    tr.querySelector('.row-no').textContent = String(i + 1);
-  });
-}
-
-function updateRowTotal(tr){
-  const qty = parseNum(tr.querySelector('.qty').value);
-  const cost = parseNum(tr.querySelector('.cost').value);
-  tr.querySelector('.total').value = formatComma(qty * cost, 2);
-  updateGrandTotals();
-}
-
-function updateGrandTotals(){
-  let totalSum = 0;
-  byDateTbody.querySelectorAll('tr').forEach(tr => {
-    totalSum += parseNum(tr.querySelector('.total').value);
-  });
-  grandTotalEl.textContent = formatComma(totalSum, 2);
-}
-
-// Auto-fill matching code/cost when picking a known item name (or vice versa)
-function tryAutofillRowFromInventory(tr, changedField){
-  const nameInp = tr.querySelector('.name');
-  const codeInp = tr.querySelector('.code');
-  const costInp = tr.querySelector('.cost');
-  const inventory = getInventory();
-  if (!inventory.length) return;
-
-  let match = null;
-  if (changedField === 'name'){
-    const val = nameInp.value.trim().toLowerCase();
-    if (!val) return;
-    match = inventory.find(i => String(i.name || '').trim().toLowerCase() === val);
-    if (match){
-      if (!codeInp.value.trim() && match.code) codeInp.value = match.code;
-      if (!costInp.value.trim() && parseNum(match.cost) > 0){
-        costInp.value = formatComma(parseNum(match.cost), 2);
-        updateRowTotal(tr);
-      }
+  const existingIdx = rows.findIndex(r => makeItemKey(r.name, r.code) === targetKey);
+  if (existingIdx !== -1){
+    const existingRow = rows[existingIdx];
+    const nextQty = Math.max(0, parseNum(existingRow.quantity) + qtyDelta);
+    existingRow.quantity = nextQty;
+    if (cost !== undefined && cost !== null){
+      existingRow.cost = Math.max(0, parseNum(cost));
     }
-  } else if (changedField === 'code'){
-    const val = codeInp.value.trim().toLowerCase();
-    if (!val) return;
-    match = inventory.find(i => String(i.code || '').trim().toLowerCase() === val);
-    if (match){
-      if (!nameInp.value.trim() && match.name) nameInp.value = match.name;
-      if (!costInp.value.trim() && parseNum(match.cost) > 0){
-        costInp.value = formatComma(parseNum(match.cost), 2);
-        updateRowTotal(tr);
-      }
-    }
-  }
-}
-
-byDateTbody.addEventListener('input', (e) => {
-  const tr = e.target.closest('tr');
-  if (!tr) return;
-  if (e.target.classList.contains('qty') || e.target.classList.contains('cost')){
-    updateRowTotal(tr);
-  } else if (e.target.classList.contains('name')){
-    tryAutofillRowFromInventory(tr, 'name');
-  } else if (e.target.classList.contains('code')){
-    tryAutofillRowFromInventory(tr, 'code');
-  }
-});
-
-byDateTbody.addEventListener('focusout', (e) => {
-  if (e.target.classList.contains('qty')){
-    e.target.value = e.target.value.trim() === '' ? '' : formatComma(parseNum(e.target.value), 0);
-  }
-  if (e.target.classList.contains('cost')){
-    e.target.value = e.target.value.trim() === '' ? '' : formatComma(parseNum(e.target.value), 2);
-  }
-});
-
-byDateTbody.addEventListener('click', (e) => {
-  if (e.target.classList.contains('row-remove')){
-    e.target.closest('tr').remove();
-    if (byDateTbody.children.length === 0){
-      createRow();
-    } else {
-      updateGrandTotals();
-      renumberByDateRows();
-    }
-  }
-});
-
-addRowBtn.addEventListener('click', () => {
-  const tr = createRow();
-  tr.querySelector('.qty').focus();
-});
-
-function startFreshByDateForm(){
-  const today = getLocalDateString();
-  dateSearchInput.value = '';
-  dateSearchResults.classList.remove('show');
-  refreshAutocompleteLists();
-  loadDateIntoForm(today, { defaultRowCount: 5 });
-}
-
-function collectByDateRows(){
-  const rows = [];
-  byDateTbody.querySelectorAll('tr').forEach(tr => {
-    const quantity = tr.querySelector('.qty').value;
-    const name = tr.querySelector('.name').value;
-    const code = tr.querySelector('.code').value;
-    const cost = tr.querySelector('.cost').value;
-    if (name.trim() || code.trim() || parseNum(quantity) !== 0 || parseNum(cost) !== 0){
-      rows.push({ quantity, name, code, cost });
-    }
-  });
-  return rows;
-}
-
-function loadDateIntoForm(date, options){
-  const opts = options || {};
-  const defaultRowCount = opts.defaultRowCount || 1;
-  const records = getAllRecords();
-  const rows = records[date];
-
-  byDateInput.value = date;
-  byDateTbody.innerHTML = '';
-
-  if (Array.isArray(rows) && rows.length){
-    rows.forEach(r => createRow(r));
-    loadedRowsForCurrentDate = rows.map(r => ({ ...r }));
-  } else {
-    for (let i = 0; i < defaultRowCount; i++){
-      createRow();
-    }
-    loadedRowsForCurrentDate = [];
-  }
-  updateGrandTotals();
-  updateByDateStatusUI(date);
-}
-
-byDateInput.addEventListener('change', () => {
-  const selected = byDateInput.value;
-  if (!selected) return;
-  const records = getAllRecords();
-  if (Array.isArray(records[selected]) && records[selected].length){
-    loadDateIntoForm(selected);
-  } else {
-    loadedRowsForCurrentDate = [];
-    updateByDateStatusUI(selected);
-  }
-});
-
-byDateTodayBtn.addEventListener('click', () => {
-  loadDateIntoForm(getLocalDateString(), { defaultRowCount: 5 });
-});
-
-clearByDateBtn.addEventListener('click', async () => {
-  const currentRows = collectByDateRows();
-  if (currentRows.length){
-    const ok = await showConfirm('Clear the rows currently on screen? (Your saved Inventory will not change until you click Save.)');
-    if (!ok) return;
-  }
-  byDateTbody.innerHTML = '';
-  for (let i = 0; i < 5; i++){
-    createRow();
-  }
-  updateGrandTotals();
-});
-
-deleteDateBtn.addEventListener('click', async () => {
-  const date = byDateInput.value.trim();
-  if (!date) return;
-  const records = getAllRecords();
-  if (!Array.isArray(records[date])) return;
-
-  const ok = await showConfirm(`Delete the saved record for ${date} and subtract its items from Inventory?`);
-  if (!ok) return;
-
-  const previousRows = records[date];
-  let nextInventory = getInventory().map(item => ({ ...item }));
-  nextInventory = subtractFromInventoryList(nextInventory, previousRows);
-  delete records[date];
-
-  if (!saveInventory(nextInventory) || !saveAllRecords(records)) return;
-  refreshAutocompleteLists();
-  loadDateIntoForm(date, { defaultRowCount: 5 });
-  showToast(`Deleted saved record for ${date}.`, 'success');
-});
-
-/* ===== DATE SEARCH ===== */
-function renderDateSearchDropdown(query){
-  const records = getAllRecords();
-  const dates = Object.keys(records).sort().reverse();
-  const q = query.trim().toLowerCase();
-
-  dateSearchResults.innerHTML = '';
-  const matches = q ? dates.filter(d => d.toLowerCase().includes(q)) : dates;
-
-  if (matches.length === 0){
-    const empty = document.createElement('div');
-    empty.className = 'date-search-empty';
-    empty.textContent = dates.length === 0 ? 'No saved dates yet.' : 'No saved dates match.';
-    dateSearchResults.appendChild(empty);
-  } else {
-    matches.forEach(d => {
-      const rows = Array.isArray(records[d]) ? records[d] : [];
-      const btn = document.createElement('button');
-      btn.type = 'button';
-
-      const dateSpan = document.createElement('span');
-      dateSpan.textContent = d;
-
-      const countSpan = document.createElement('span');
-      countSpan.textContent = `${rows.length} item${rows.length === 1 ? '' : 's'}`;
-      countSpan.style.color = 'var(--muted)';
-
-      btn.append(dateSpan, countSpan);
-      btn.addEventListener('click', () => {
-        dateSearchInput.value = d;
-        dateSearchResults.classList.remove('show');
-        loadDateIntoForm(d);
-      });
-      dateSearchResults.appendChild(btn);
+  } else if (qtyDelta > 0 || cleanName || cleanCode){
+    rows.push({
+      quantity: Math.max(0, qtyDelta),
+      name: cleanName,
+      code: cleanCode,
+      cost: Math.max(0, parseNum(cost))
     });
   }
-
-  dateSearchResults.classList.add('show');
-}
-
-dateSearchInput.addEventListener('input', () => {
-  renderDateSearchDropdown(dateSearchInput.value);
-});
-
-dateSearchInput.addEventListener('focus', () => {
-  renderDateSearchDropdown(dateSearchInput.value);
-});
-
-document.addEventListener('click', (e) => {
-  if (dateSearchWrap && !dateSearchWrap.contains(e.target)){
-    dateSearchResults.classList.remove('show');
-  }
-});
-
-saveByDateBtn.addEventListener('click', async () => {
-  const date = byDateInput.value.trim();
-  if (!date){
-    await showAlert('Please select a valid date before saving.');
-    return;
-  }
-
-  const rows = collectByDateRows();
-  const records = getAllRecords();
-  const hasExisting = Array.isArray(records[date]) && records[date].length > 0;
-
-  if (rows.length === 0 && !hasExisting){
-    await showAlert('Please enter at least one item row before saving.');
-    return;
-  }
-
-  const promptMsg = rows.length === 0 && hasExisting
-    ? `All rows are blank. Remove the saved record for ${date} and update Inventory?`
-    : 'Save this data? This will update the Inventory.';
-
-  const confirmed = await showConfirm(promptMsg);
-  if (!confirmed) return;
-
-  const previousRows = loadedRowsForCurrentDate.length
-    ? loadedRowsForCurrentDate
-    : (Array.isArray(records[date]) ? records[date] : []);
-
-  let nextInventory = getInventory().map(item => ({ ...item }));
-  if (previousRows.length){
-    nextInventory = subtractFromInventoryList(nextInventory, previousRows);
-  }
-  mergeIntoInventoryList(nextInventory, rows);
 
   if (rows.length){
     records[date] = rows;
   } else {
     delete records[date];
   }
+  saveAllRecords(records);
 
-  if (!saveInventory(nextInventory) || !saveAllRecords(records)) return;
+  if (activeView === 'inventory' && inventorySubView === 'byDate'){
+    renderByDateGroups();
+  }
+}
 
-  saveStatus.textContent = 'Saved!';
-  saveStatus.classList.add('show');
-  setTimeout(() => saveStatus.classList.remove('show'), 1800);
+function updateItemCostInByDate(name, code, newCost){
+  const targetKey = makeItemKey(name, code);
+  const records = getAllRecords();
+  const dates = Object.keys(records).sort().reverse();
+  const costVal = Math.max(0, parseNum(newCost));
+  let updated = false;
 
-  refreshAutocompleteLists();
-  loadDateIntoForm(date, { defaultRowCount: 5 });
-  showToast(`Saved ${date} & updated Inventory!`, 'success');
-});
+  for (const d of dates){
+    const rows = Array.isArray(records[d]) ? records[d] : [];
+    for (const r of rows){
+      if (makeItemKey(r.name, r.code) === targetKey){
+        r.cost = costVal;
+        updated = true;
+      }
+    }
+  }
+
+  if (updated){
+    saveAllRecords(records);
+    if (activeView === 'inventory' && inventorySubView === 'byDate'){
+      renderByDateGroups();
+    }
+  }
+}
+
+function removeItemFromByDate(name, code){
+  const targetKey = makeItemKey(name, code);
+  const records = getAllRecords();
+  let changed = false;
+
+  Object.keys(records).forEach(d => {
+    const rows = Array.isArray(records[d]) ? records[d] : [];
+    const filtered = rows.filter(r => makeItemKey(r.name, r.code) !== targetKey);
+    if (filtered.length !== rows.length){
+      changed = true;
+      if (filtered.length){
+        records[d] = filtered;
+      } else {
+        delete records[d];
+      }
+    }
+  });
+
+  if (changed){
+    saveAllRecords(records);
+    if (activeView === 'inventory' && inventorySubView === 'byDate'){
+      renderByDateGroups();
+    }
+  }
+}
+
+function ensureInventorySyncedToByDate(){
+  const inventory = getInventory();
+  if (!inventory.length) return;
+
+  const records = getAllRecords();
+  const recordedQtyByKey = new Map();
+
+  Object.keys(records).forEach(d => {
+    const rows = Array.isArray(records[d]) ? records[d] : [];
+    rows.forEach(r => {
+      const key = makeItemKey(r.name, r.code);
+      recordedQtyByKey.set(key, (recordedQtyByKey.get(key) || 0) + parseNum(r.quantity));
+    });
+  });
+
+  const today = getLocalDateString();
+  const todayRows = Array.isArray(records[today]) ? records[today].map(r => ({ ...r })) : [];
+  let changed = false;
+
+  inventory.forEach(item => {
+    const name = String(item.name || '').trim();
+    const code = String(item.code || '').trim();
+    const key = makeItemKey(name, code);
+    if (!name && !code) return;
+
+    if (!recordedQtyByKey.has(key)){
+      todayRows.push({
+        quantity: Math.max(0, parseNum(item.qty)),
+        name,
+        code,
+        cost: Math.max(0, parseNum(item.cost))
+      });
+      recordedQtyByKey.set(key, Math.max(0, parseNum(item.qty)));
+      changed = true;
+    }
+  });
+
+  if (changed){
+    records[today] = todayRows;
+    saveAllRecords(records);
+  }
+}
+
+function renderByDateGroups(){
+  const records = getAllRecords();
+  const allDates = Object.keys(records).sort().reverse();
+  const query = inventorySearchInput.value.trim().toLowerCase();
+  const today = getLocalDateString();
+
+  byDateGroupsWrap.innerHTML = '';
+
+  let visibleDatesCount = 0;
+  let allDatesUnits = 0;
+  let allDatesGrand = 0;
+
+  allDates.forEach(date => {
+    const rows = Array.isArray(records[date]) ? records[date] : [];
+    const dateMatches = query && date.toLowerCase().includes(query);
+
+    const indexedRows = rows
+      .map((row, rowIndex) => ({ row, rowIndex }))
+      .filter(({ row }) => {
+        if (!query || dateMatches) return true;
+        return String(row.name || '').toLowerCase().includes(query) ||
+               String(row.code || '').toLowerCase().includes(query);
+      });
+
+    if (indexedRows.length === 0) return;
+
+    visibleDatesCount++;
+
+    let dateUnits = 0;
+    let dateSubtotal = 0;
+    indexedRows.forEach(({ row }) => {
+      const q = parseNum(row.quantity);
+      const c = parseNum(row.cost);
+      dateUnits += q;
+      dateSubtotal += q * c;
+    });
+    allDatesUnits += dateUnits;
+    allDatesGrand += dateSubtotal;
+
+    const groupEl = document.createElement('div');
+    groupEl.className = 'bydate-group';
+    groupEl.dataset.date = date;
+
+    const headerEl = document.createElement('div');
+    headerEl.className = 'bydate-group-header';
+
+    const titleEl = document.createElement('div');
+    titleEl.className = 'bydate-group-title';
+
+    const dateText = document.createElement('span');
+    dateText.className = 'bydate-group-date';
+    dateText.textContent = date;
+    titleEl.appendChild(dateText);
+
+    if (date === today){
+      const todayPill = document.createElement('span');
+      todayPill.className = 'bydate-today-pill';
+      todayPill.textContent = 'Today';
+      titleEl.appendChild(todayPill);
+    }
+
+    const itemCountPill = document.createElement('span');
+    itemCountPill.className = 'count-badge';
+    itemCountPill.textContent = `${indexedRows.length} item${indexedRows.length === 1 ? '' : 's'}`;
+    titleEl.appendChild(itemCountPill);
+
+    const summaryEl = document.createElement('div');
+    summaryEl.className = 'bydate-group-summary';
+    summaryEl.innerHTML = `<span class="bydate-group-units">${formatComma(dateUnits, 0)} units</span><span>&middot;</span><span>Subtotal: <strong class="bydate-group-subtotal">${formatComma(dateSubtotal, 2)}</strong></span>`;
+
+    headerEl.append(titleEl, summaryEl);
+
+    const tableWrap = document.createElement('div');
+    tableWrap.className = 'panel-table-wrap';
+
+    const table = document.createElement('table');
+    table.className = 'data-table bydate-group-table';
+
+    const thead = document.createElement('thead');
+    thead.innerHTML = '<tr><th>No.</th><th>Qty</th><th>Name</th><th>Name Code</th><th>Unit Cost</th><th>Total</th></tr>';
+
+    const tbody = document.createElement('tbody');
+
+    indexedRows.forEach(({ row }, displayIdx) => {
+      const qty = Math.max(0, parseNum(row.quantity));
+      const cost = Math.max(0, parseNum(row.cost));
+      const total = qty * cost;
+
+      const tr = document.createElement('tr');
+
+      const tdNo = document.createElement('td');
+      tdNo.textContent = String(displayIdx + 1);
+
+      const tdQty = document.createElement('td');
+      tdQty.className = 'cell-text qty-col';
+      tdQty.textContent = formatComma(qty, 0);
+
+      const tdName = document.createElement('td');
+      tdName.className = 'cell-text';
+      tdName.textContent = row.name || '';
+
+      const tdCode = document.createElement('td');
+      tdCode.className = 'cell-text';
+      tdCode.textContent = row.code || '';
+
+      const tdCost = document.createElement('td');
+      tdCost.className = 'cell-text cost-col';
+      tdCost.textContent = formatComma(cost, 2);
+
+      const tdTotal = document.createElement('td');
+      tdTotal.className = 'cell-text total-col';
+      tdTotal.textContent = formatComma(total, 2);
+
+      tr.append(tdNo, tdQty, tdName, tdCode, tdCost, tdTotal);
+      tbody.appendChild(tr);
+    });
+
+    table.append(thead, tbody);
+    tableWrap.appendChild(table);
+    groupEl.append(headerEl, tableWrap);
+    byDateGroupsWrap.appendChild(groupEl);
+  });
+
+  if (visibleDatesCount === 0){
+    const empty = document.createElement('div');
+    empty.className = 'bydate-empty-state';
+    empty.textContent = allDates.length === 0
+      ? 'No items recorded yet. Add an item above — it will be tracked by date automatically.'
+      : 'No recorded items match your search.';
+    byDateGroupsWrap.appendChild(empty);
+  }
+
+  inventoryCountBadge.textContent = query
+    ? `${visibleDatesCount} of ${allDates.length} date${allDates.length === 1 ? '' : 's'}`
+    : `${allDates.length} date${allDates.length === 1 ? '' : 's'}`;
+  inventoryUnitsSummary.textContent = `${formatComma(allDatesUnits, 0)} total units`;
+  inventoryGrandTotal.textContent = formatComma(allDatesGrand, 2);
+}
 
 /* ===== BACKUP EXPORT / IMPORT (.json) ===== */
 const exportBackupBtn = document.getElementById('exportBackupBtn');
@@ -1302,10 +1665,11 @@ importBackupInput.addEventListener('change', async (e) => {
       return;
     }
 
+    ensureInventorySyncedToByDate();
+    syncInventoryToInfo();
     refreshAutocompleteLists();
     if (activeView === 'hero') renderDashboard();
-    if (activeView === 'inventory') renderInventory();
-    if (activeView === 'byDate') startFreshByDateForm();
+    if (activeView === 'inventory') renderInventoryActiveView();
     if (activeView === 'info') renderInfoRows();
 
     showToast('Backup restored successfully!', 'success');
@@ -1315,4 +1679,6 @@ importBackupInput.addEventListener('change', async (e) => {
 });
 
 /* ===== INITIALIZE ON LOAD ===== */
+ensureInventorySyncedToByDate();
+syncInventoryToInfo();
 showHero();

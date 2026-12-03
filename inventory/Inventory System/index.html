@@ -23,7 +23,6 @@
   <nav class="header-nav" aria-label="Primary navigation">
     <button type="button" class="header-tab active" data-nav="hero" id="dashboardNavBtn">Dashboard</button>
     <button type="button" class="header-tab" data-nav="inventory" id="inventoryNavBtn">Inventory</button>
-    <button type="button" class="header-tab" data-nav="byDate" id="byDateNavBtn">By Date</button>
     <button type="button" class="header-tab" data-nav="info" id="infoNavBtn">Info</button>
   </nav>
 </header>
@@ -82,17 +81,10 @@
     </div>
 
     <div class="simple-actions-grid" aria-label="Main sections">
-      <button type="button" class="action-card action-card-primary" id="dashAddEntryBtn">
-        <span class="action-icon" aria-hidden="true">+</span>
-        <span class="action-title">By Date</span>
-        <span class="action-desc">Add or edit daily stock entries</span>
-        <span class="action-meta" id="dashDatesMeta">0 saved dates</span>
-      </button>
-
-      <button type="button" class="action-card" id="dashViewInventoryBtn">
+      <button type="button" class="action-card action-card-primary" id="dashViewInventoryBtn">
         <span class="action-icon" aria-hidden="true">&#9776;</span>
         <span class="action-title">Inventory</span>
-        <span class="action-desc">View all stock, print, or save Excel</span>
+        <span class="action-desc">Add items, view by date, print, or save Excel</span>
         <span class="action-meta" id="dashInventoryMeta">0 items</span>
       </button>
 
@@ -105,19 +97,25 @@
     </div>
   </section>
 
-  <!-- INVENTORY PANEL (auto-merged from By Date, searchable & sortable) -->
+  <!-- INVENTORY PANEL (All Items + Organized By Date, searchable & sortable) -->
   <section class="panel" id="inventoryPanel" aria-labelledby="inventoryHeading">
     <div class="panel-header">
       <div class="panel-title-group">
         <h2 id="inventoryHeading">Inventory</h2>
-        <span class="status-pill status-pill-neutral">Auto-synced from By Date</span>
+        <span class="status-pill status-pill-saved">Live Inventory &middot; Auto-syncs to Info</span>
       </div>
-      <button type="button" class="panel-close" id="inventoryPanelClose" aria-label="Close Inventory panel">&times;</button>
+      <div class="panel-header-right">
+        <div class="inv-view-toggle" role="tablist" aria-label="Inventory view mode">
+          <button type="button" class="inv-view-btn active" id="invViewAllBtn" data-inv-view="all" role="tab" aria-selected="true">All Items</button>
+          <button type="button" class="inv-view-btn" id="invViewByDateBtn" data-inv-view="byDate" role="tab" aria-selected="false">By Date</button>
+        </div>
+        <button type="button" class="panel-close" id="inventoryPanelClose" aria-label="Close Inventory panel">&times;</button>
+      </div>
     </div>
 
     <div class="panel-toolbar inventory-toolbar">
       <div class="search-field-wrap">
-        <input type="search" id="inventorySearchInput" class="toolbar-input" placeholder="Search by item name or code..." aria-label="Search inventory">
+        <input type="search" id="inventorySearchInput" class="toolbar-input" placeholder="Search by item name, code, or date..." aria-label="Search inventory">
       </div>
       <div class="toolbar-controls">
         <label class="sr-only" for="inventorySortSelect">Sort inventory</label>
@@ -128,7 +126,36 @@
           <option value="total-desc">Sort: Highest Amount</option>
         </select>
         <span class="count-badge" id="inventoryCountBadge">0 items</span>
-        <button type="button" class="btn btn-outline btn-sm" id="inventoryGoByDateBtn">+ Add via By Date</button>
+      </div>
+    </div>
+
+    <div class="inventory-add-bar" id="inventoryAddBar" aria-label="Quick add item to Inventory">
+      <div class="inventory-add-field inventory-add-qty">
+        <label for="invAddQty">Qty</label>
+        <div class="qty-stepper">
+          <button type="button" class="qty-step-btn" id="invAddQtyMinus" aria-label="Decrease new item quantity">&minus;</button>
+          <input type="text" id="invAddQty" class="qty-step-input" inputmode="decimal" value="1" aria-label="New item quantity">
+          <button type="button" class="qty-step-btn" id="invAddQtyPlus" aria-label="Increase new item quantity">+</button>
+        </div>
+      </div>
+      <div class="inventory-add-field inventory-add-name">
+        <label for="invAddName">Item Name</label>
+        <input type="text" id="invAddName" class="toolbar-input" list="itemNameSuggestions" placeholder="Enter item name..." autocomplete="off">
+      </div>
+      <div class="inventory-add-field inventory-add-code">
+        <label for="invAddCode">Name Code</label>
+        <input type="text" id="invAddCode" class="toolbar-input" list="itemCodeSuggestions" placeholder="Code (optional)" autocomplete="off">
+      </div>
+      <div class="inventory-add-field inventory-add-cost">
+        <label for="invAddCost">Unit Cost</label>
+        <input type="text" id="invAddCost" class="toolbar-input" inputmode="decimal" placeholder="0.00 (optional)" autocomplete="off">
+      </div>
+      <div class="inventory-add-total">
+        <span>Total</span>
+        <strong id="invAddTotal">0.00</strong>
+      </div>
+      <div class="inventory-add-action">
+        <button type="button" class="btn btn-primary btn-sm" id="invAddItemBtn">+ Add Item</button>
       </div>
     </div>
 
@@ -136,7 +163,7 @@
       <div class="print-sheet-header">
         <h2>Tabuko Energy Network Corporation — Inventory Summary</h2>
       </div>
-      <div class="panel-table-wrap inventory-table-scroll">
+      <div class="panel-table-wrap inventory-table-scroll" id="inventoryAllView">
         <table class="data-table" id="inventoryTable">
           <thead>
             <tr>
@@ -153,6 +180,8 @@
         </table>
       </div>
 
+      <div class="bydate-groups-wrap" id="byDateGroupsWrap" hidden></div>
+
       <div class="grand-total-footer">
         <span class="grand-total-meta" id="inventoryUnitsSummary">0 total units</span>
         <span>Grand Total: <strong id="inventoryGrandTotal">0.00</strong></span>
@@ -165,73 +194,15 @@
     </div>
   </section>
 
-  <!-- BY DATE PANEL (editable, searchable, autocomplete-assisted) -->
-  <section class="panel" id="byDatePanel" aria-labelledby="byDateHeading">
-    <div class="panel-header">
-      <div class="panel-title-group">
-        <h2 id="byDateHeading">By Date</h2>
-        <span class="status-pill status-pill-new" id="byDateModeBadge">New Entry</span>
-      </div>
-      <button type="button" class="panel-close" id="byDatePanelClose" aria-label="Close By Date panel">&times;</button>
-    </div>
-
-    <div class="panel-toolbar bydate-toolbar">
-      <div class="date-picker-group">
-        <label for="byDateInput">Entry Date:</label>
-        <input type="date" id="byDateInput" class="toolbar-input">
-        <button type="button" class="btn btn-ghost btn-sm" id="byDateTodayBtn">Today</button>
-      </div>
-      <div class="toolbar-controls">
-        <button type="button" class="btn btn-danger-outline btn-sm" id="deleteDateBtn" hidden>Delete Saved Date</button>
-        <button type="button" class="btn btn-outline btn-sm" id="addRowBtn">+ Add Row</button>
-      </div>
-    </div>
-
-    <div class="date-search-wrap">
-      <div class="date-search-row">
-        <input type="text" id="dateSearchInput" class="toolbar-input" placeholder="Search or pick a saved date (e.g. 2026-12)..." autocomplete="off" aria-label="Search saved dates">
-      </div>
-      <div class="date-search-results" id="dateSearchResults"></div>
-      <div class="recent-chips-row" id="recentDateChips"></div>
-    </div>
-
-    <div class="panel-table-wrap panel-table-scroll" id="byDatePrintArea">
-      <table class="data-table" id="byDateTable">
-        <thead>
-          <tr>
-            <th>No.</th>
-            <th>Qty</th>
-            <th>Name</th>
-            <th>Name Code</th>
-            <th>Unit Cost</th>
-            <th>Total</th>
-            <th></th>
-          </tr>
-        </thead>
-        <tbody id="byDateTbody"></tbody>
-      </table>
-    </div>
-
-    <datalist id="itemNameSuggestions"></datalist>
-    <datalist id="itemCodeSuggestions"></datalist>
-
-    <div class="panel-footer bydate-footer">
-      <div class="grand-total">
-        <span>Date Total: <strong id="grandTotal">0.00</strong></span>
-      </div>
-      <div class="panel-actions">
-        <span class="save-status" id="saveStatus"></span>
-        <button type="button" class="btn btn-ghost" id="clearByDateBtn">Clear Rows</button>
-        <button type="button" class="btn btn-primary" id="saveByDateBtn">Save &amp; Update Inventory</button>
-      </div>
-    </div>
-  </section>
+  <datalist id="itemNameSuggestions"></datalist>
+  <datalist id="itemCodeSuggestions"></datalist>
 
   <!-- INFO PANEL (Text + Picture + Search + Lightbox) -->
   <section class="panel" id="infoPanel" aria-labelledby="infoHeading">
     <div class="panel-header">
       <div class="panel-title-group">
         <h2 id="infoHeading">Equipment &amp; Item Info</h2>
+        <span class="status-pill status-pill-saved">Auto-synced from Inventory</span>
         <span class="count-badge" id="infoCountBadge">0 entries</span>
       </div>
       <button type="button" class="panel-close" id="infoPanelClose" aria-label="Close Info panel">&times;</button>
@@ -239,16 +210,25 @@
 
     <div class="panel-toolbar info-toolbar">
       <div class="search-field-wrap">
-        <input type="search" id="infoSearchInput" class="toolbar-input" placeholder="Filter info descriptions..." aria-label="Filter info entries">
+        <input type="search" id="infoSearchInput" class="toolbar-input" placeholder="Filter by item name, code, or notes..." aria-label="Filter info entries">
       </div>
-      <button type="button" class="btn btn-outline btn-sm" id="addInfoRowBtn">+ Add Note / Photo</button>
+      <div class="toolbar-controls">
+        <label class="sr-only" for="infoSortSelect">Sort info</label>
+        <select id="infoSortSelect" class="toolbar-select" aria-label="Sort info entries">
+          <option value="name-asc">Auto: Name (A&ndash;Z)</option>
+          <option value="qty-desc">Sort: Highest Quantity</option>
+          <option value="default">Sort: Original Order</option>
+        </select>
+        <button type="button" class="btn btn-outline btn-sm" id="addInfoRowBtn">+ Add Note / Photo</button>
+      </div>
     </div>
 
     <div class="panel-table-wrap panel-table-scroll">
       <table class="data-table info-table" id="infoTable">
         <thead>
           <tr>
-            <th>Description / Notes</th>
+            <th>No.</th>
+            <th>Item &amp; Notes</th>
             <th>Picture</th>
             <th></th>
           </tr>
